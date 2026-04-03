@@ -1,0 +1,8 @@
+{
+  "ticketId": "TCK_1001",
+  "name": "Alice Johnson",
+  "email": "alice.johnson@example.com",
+  "subject": "Unauthorized charge on my account - need refund immediately",
+  "message": "I noticed a double charge on my credit card this morning. I was overcharged $49 and need a refund processed as soon as possible. This is the second time this has happened and I am considering filing a chargeback if not resolved today.",
+  "source": "website"
+}

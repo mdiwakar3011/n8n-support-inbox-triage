@@ -1,0 +1,8 @@
+{
+  "_comment": "VALIDATION TEST: Missing required fields (email, message). Workflow should return 400 error.",
+  "ticketId": "TCK_9001",
+  "name": "Test User",
+  "email": "not-a-valid-email",
+  "subject": "Test subject",
+  "source": "website"
+}

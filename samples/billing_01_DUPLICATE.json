@@ -1,0 +1,9 @@
+{
+  "_comment": "DUPLICATE TEST: Same ticketId as billing_01.json (TCK_1001). Workflow should return duplicate_ignored and NOT create a new record or notification.",
+  "ticketId": "TCK_1001",
+  "name": "Alice Johnson",
+  "email": "alice.johnson@example.com",
+  "subject": "Unauthorized charge on my account - need refund immediately",
+  "message": "I noticed a double charge on my credit card this morning. I was overcharged $49 and need a refund processed as soon as possible.",
+  "source": "website"
+}

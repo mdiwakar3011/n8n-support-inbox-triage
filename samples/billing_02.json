@@ -1,0 +1,8 @@
+{
+  "ticketId": "TCK_1002",
+  "name": "Bob Martinez",
+  "email": "bob.martinez@example.com",
+  "subject": "Invoice not received for March subscription",
+  "message": "Hi, I renewed my subscription last month but never received an invoice via email. Could you please resend my invoice for the March billing period? The payment was processed on 2026-03-15.",
+  "source": "email"
+}

@@ -1,0 +1,8 @@
+{
+  "ticketId": "TCK_1005",
+  "name": "Emma Chen",
+  "email": "emma.chen@example.com",
+  "subject": "Feature request: Slack integration for notifications",
+  "message": "I would like to request a native Slack integration. Currently we have to manually check the dashboard for updates. Could you add support for Slack webhook notifications whenever a new event occurs? This would be a huge productivity improvement for our team.",
+  "source": "chat"
+}

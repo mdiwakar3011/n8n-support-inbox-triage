@@ -1,0 +1,8 @@
+{
+  "ticketId": "TCK_1003",
+  "name": "Carla Nguyen",
+  "email": "carla.nguyen@example.com",
+  "subject": "App crash on dashboard - 500 error after login",
+  "message": "Every time I try to open the analytics dashboard I get a 500 internal server error. The app is completely broken for my team. This started happening after your deployment yesterday. We have a demo with a client in 2 hours and nothing is working.",
+  "source": "chat"
+}

@@ -1,0 +1,8 @@
+{
+  "ticketId": "TCK_1004",
+  "name": "David Kim",
+  "email": "david.kim@example.com",
+  "subject": "Export feature bug - fails with exception",
+  "message": "I found a bug in the CSV export functionality. When I export reports with more than 500 rows, the process fails with an exception: 'RangeError: Maximum call stack size exceeded'. This happens consistently and makes the export feature unusable for large datasets.",
+  "source": "website"
+}

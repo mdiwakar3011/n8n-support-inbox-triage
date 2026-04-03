@@ -1,0 +1,47 @@
+{
+  "name": "n8n-nodes-ticket-classifier",
+  "version": "1.0.0",
+  "description": "n8n custom node: classifies support tickets into category + priority using keyword matching",
+  "license": "MIT",
+  "main": "dist/index.js",
+  "scripts": {
+    "build": "tsc && cp -r src/icons dist/ 2>/dev/null || true",
+    "dev": "tsc --watch",
+    "test": "jest --testPathPattern=tests/",
+    "lint": "eslint src --ext .ts"
+  },
+  "n8n": {
+    "n8nNodesApiVersion": 1,
+    "credentials": [],
+    "nodes": [
+      "dist/TicketClassifierNode.node.js"
+    ]
+  },
+  "files": [
+    "dist"
+  ],
+  "keywords": [
+    "n8n",
+    "n8n-community-node-package",
+    "support",
+    "ticket",
+    "classification"
+  ],
+  "devDependencies": {
+    "@types/jest": "^29.5.0",
+    "@types/node": "^18.0.0",
+    "jest": "^29.5.0",
+    "ts-jest": "^29.1.0",
+    "typescript": "^5.0.0"
+  },
+  "peerDependencies": {
+    "n8n-workflow": "*"
+  },
+  "jest": {
+    "preset": "ts-jest",
+    "testEnvironment": "node",
+    "testMatch": [
+      "**/tests/**/*.test.ts"
+    ]
+  }
+}

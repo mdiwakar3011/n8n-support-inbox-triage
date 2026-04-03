@@ -1,0 +1,376 @@
+{
+  "name": "Support Inbox Triage — Main Workflow",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "support-ticket",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "ddadd5c1-723e-4fef-afb9-7b163747a7fe",
+      "name": "Webhook — Intake",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [-736, 144],
+      "webhookId": "d3e7d202-3a04-415c-829e-173a5b93b391"
+    },
+    {
+      "parameters": {
+        "jsCode": "// ─── 1. Extract body ────────────────────────────────────────────────────────\nconst raw = $input.first().json;\nconst body = raw.body ?? raw;\n\n// ─── 2. Required field validation ───────────────────────────────────────────\nconst REQUIRED = ['ticketId', 'name', 'email', 'subject', 'message', 'source'];\nconst missing = REQUIRED.filter(f => !body[f] || String(body[f]).trim() === '');\n\nif (missing.length > 0) {\n  return [{\n    json: {\n      _route: 0,\n      accepted: false,\n      error: 'Missing required fields: ' + missing.join(', '),\n      ticketId: body.ticketId || null\n    }\n  }];\n}\n\n// ─── 3. Email format validation ─────────────────────────────────────────────\nconst emailRegex = /^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/;\nif (!emailRegex.test(String(body.email).trim())) {\n  return [{\n    json: {\n      _route: 0,\n      accepted: false,\n      error: 'Invalid email format',\n      ticketId: body.ticketId\n    }\n  }];\n}\n\n// ─── 4. Idempotency check via workflow static data ───────────────────────────\nconst staticData = $getWorkflowStaticData('global');\nif (!staticData.processedTickets) {\n  staticData.processedTickets = {};\n}\n\nconst ticketId = String(body.ticketId).trim();\n\nif (staticData.processedTickets[ticketId]) {\n  return [{\n    json: {\n      _route: 1,\n      accepted: true,\n      ticketId,\n      status: 'duplicate_ignored',\n      originallyProcessedAt: staticData.processedTickets[ticketId]\n    }\n  }];\n}\n\n// ─── 5. Valid new ticket — pass through ─────────────────────────────────────\nreturn [{\n  json: {\n    _route: 2,\n    ticketId,\n    name: String(body.name).trim(),\n    email: String(body.email).trim().toLowerCase(),\n    subject: String(body.subject).trim(),\n    message: String(body.message).trim(),\n    source: String(body.source).trim()\n  }\n}];"
+      },
+      "id": "6831512a-800c-4ab8-a798-470d535d30e4",
+      "name": "Validate & Idempotency Check",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [-496, 144]
+    },
+    {
+      "parameters": {
+        "mode": "expression",
+        "output": "={{ $json._route }}"
+      },
+      "id": "99f63290-a6e1-43eb-949b-d5aa45424431",
+      "name": "Route — Error / Duplicate / New",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3,
+      "position": [-256, 144]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ accepted: false, error: $json.error, ticketId: $json.ticketId }) }}",
+        "options": { "responseCode": 400 }
+      },
+      "id": "ec52211b-84a1-495e-8b23-89b8767063b7",
+      "name": "Respond — 400 Validation Error",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1,
+      "position": [-16, -80]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ accepted: true, ticketId: $json.ticketId, status: 'duplicate_ignored' }) }}",
+        "options": {}
+      },
+      "id": "cb78c926-8f80-48f7-a645-9a443f1537cd",
+      "name": "Respond — Duplicate Ignored",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1,
+      "position": [-16, 80]
+    },
+    {
+      "parameters": {
+        "jsCode": "const ticket = $input.first().json;\nconst text = (ticket.subject + ' ' + ticket.message).toLowerCase();\n\nconst RULES = {\n  billing: {\n    all: ['invoice','payment','charge','refund','billing','subscription','price','cost','fee','overcharged','receipt','transaction','debit','credit card','chargeback'],\n    high: ['refund','overcharged','chargeback','fraud','dispute','double charged'],\n    medium: ['invoice','payment','charge','subscription','transaction']\n  },\n  bug: {\n    all: ['error','crash','bug','broken','not working','fail','exception','500','404','outage','down','glitch','freeze','timeout','issue'],\n    high: ['crash','500','broken','down','outage','not working','freeze','timeout'],\n    medium: ['error','bug','fail','exception','issue','404']\n  },\n  feature_request: {\n    all: ['feature','request','suggestion','enhance','improve','would like','could you add','please add','add support','integration','wishlist'],\n    high: [],\n    medium: ['feature','request','add','integration']\n  }\n};\n\nconst score = (kws) => kws.filter(kw => text.includes(kw));\n\nlet category = 'general';\nlet priority = 'low';\nlet matchedTags = [];\nlet reason = 'No specific keywords matched — defaulting to general/low';\nlet maxHits = 0;\n\nfor (const [cat, rules] of Object.entries(RULES)) {\n  const hits = score(rules.all);\n  if (hits.length > maxHits) {\n    maxHits = hits.length;\n    category = cat;\n    const highHits = score(rules.high);\n    const medHits  = score(rules.medium);\n    if (highHits.length > 0) {\n      priority = 'high';\n      matchedTags = highHits.slice(0, 3);\n      reason = 'Matched keyword: ' + highHits[0];\n    } else if (medHits.length > 0) {\n      priority = 'medium';\n      matchedTags = medHits.slice(0, 3);\n      reason = 'Matched keyword: ' + medHits[0];\n    } else {\n      priority = 'low';\n      matchedTags = hits.slice(0, 3);\n      reason = \"Category '\" + cat + \"' matched via keyword: \" + hits[0];\n    }\n  }\n}\n\nconst now = new Date().toISOString();\nreturn [{\n  json: {\n    ...ticket,\n    category,\n    priority,\n    reason,\n    tags: matchedTags,\n    createdAt: now,\n    processingStatus: 'processed'\n  }\n}];"
+      },
+      "id": "24fa64d0-44f6-4f7e-9b70-8503a0d61894",
+      "name": "Classify Ticket (TicketClassifierNode Logic)",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [-16, 288]
+    },
+    {
+      "parameters": {
+        "jsCode": "const data = $input.first().json;\nconst staticData = $getWorkflowStaticData('global');\nif (!staticData.processedTickets) staticData.processedTickets = {};\nstaticData.processedTickets[data.ticketId] = data.createdAt;\n\nif (!staticData.ticketLog) staticData.ticketLog = [];\nstaticData.ticketLog.push({\n  ticketId:  data.ticketId,\n  category:  data.category,\n  priority:  data.priority,\n  subject:   data.subject,\n  message:   data.message,\n  createdAt: data.createdAt\n});\n\nconst cutoff = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000).toISOString();\nstaticData.ticketLog = staticData.ticketLog.filter(t => t.createdAt >= cutoff);\n\nreturn [{ json: data }];"
+      },
+      "id": "4f4bb1dc-ae8f-4c99-8db9-8e61886dfa55",
+      "name": "Mark as Processed (Static Data)",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [480, 288]
+    },
+    {
+      "parameters": {
+        "mode": "expression",
+        "output": "={{ ($json.category === 'billing' && $json.priority === 'high') || ($json.category === 'bug' && $json.priority === 'high') ? 0 : $json.category === 'bug' ? 1 : $json.category === 'feature_request' ? 2 : 3 }}"
+      },
+      "id": "8ce59d12-0949-497a-b469-9c75292dc122",
+      "name": "Route — Notification Channel",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3,
+      "position": [704, 320]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $vars.SLACK_WEBHOOK_URL_URGENT || $vars.SLACK_WEBHOOK_URL }}",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"text\": \":rotating_light: *URGENT Support Ticket*\",\n  \"blocks\": [\n    {\n      \"type\": \"header\",\n      \"text\": { \"type\": \"plain_text\", \"text\": \":rotating_light: URGENT — {{ $json.category.toUpperCase() }} / {{ $json.priority.toUpperCase() }}\" }\n    },\n    {\n      \"type\": \"section\",\n      \"fields\": [\n        { \"type\": \"mrkdwn\", \"text\": \"*Ticket ID:*\\n{{ $json.ticketId }}\" },\n        { \"type\": \"mrkdwn\", \"text\": \"*From:*\\n{{ $json.name }} ({{ $json.email }})\" },\n        { \"type\": \"mrkdwn\", \"text\": \"*Subject:*\\n{{ $json.subject }}\" },\n        { \"type\": \"mrkdwn\", \"text\": \"*Priority:*\\n{{ $json.priority }}\" }\n      ]\n    },\n    {\n      \"type\": \"section\",\n      \"text\": { \"type\": \"mrkdwn\", \"text\": \"*Message:*\\n{{ $json.message.substring(0, 300) }}\" }\n    }\n  ]\n}",
+        "options": { "timeout": 10000 }
+      },
+      "id": "3b698fd6-f838-4fd9-ba8e-c653a2d18060",
+      "name": "Notify — Slack #urgent-support",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4,
+      "position": [976, 48]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ accepted: true, ticketId: $('Mark as Processed (Static Data)').first().json.ticketId, status: 'processed', category: $('Mark as Processed (Static Data)').first().json.category, priority: $('Mark as Processed (Static Data)').first().json.priority }) }}",
+        "options": {}
+      },
+      "id": "94baf9c6-521e-4dda-9763-4a1eca416388",
+      "name": "Respond — 200 Processed",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1,
+      "position": [1200, 384]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $vars.SLACK_WEBHOOK_URL_BUGS || $vars.SLACK_WEBHOOK_URL }}",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"text\": \":bug: New Bug Report — {{ $json.ticketId }}\",\n  \"blocks\": [\n    {\n      \"type\": \"header\",\n      \"text\": { \"type\": \"plain_text\", \"text\": \":bug: Bug Report — Priority: {{ $json.priority.toUpperCase() }}\" }\n    },\n    {\n      \"type\": \"section\",\n      \"fields\": [\n        { \"type\": \"mrkdwn\", \"text\": \"*Ticket ID:*\\n{{ $json.ticketId }}\" },\n        { \"type\": \"mrkdwn\", \"text\": \"*From:*\\n{{ $json.name }} ({{ $json.email }})\" },\n        { \"type\": \"mrkdwn\", \"text\": \"*Subject:*\\n{{ $json.subject }}\" }\n      ]\n    }\n  ]\n}",
+        "options": { "timeout": 10000 }
+      },
+      "id": "ec019690-486a-4528-8481-6a68663debb4",
+      "name": "Notify — Slack #bug-reports",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4,
+      "position": [976, 256]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $vars.SLACK_WEBHOOK_URL_FEATURES || $vars.SLACK_WEBHOOK_URL }}",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"text\": \":bulb: Feature Request — {{ $json.ticketId }}\",\n  \"blocks\": [\n    {\n      \"type\": \"header\",\n      \"text\": { \"type\": \"plain_text\", \"text\": \":bulb: Feature Request\" }\n    },\n    {\n      \"type\": \"section\",\n      \"fields\": [\n        { \"type\": \"mrkdwn\", \"text\": \"*Ticket ID:*\\n{{ $json.ticketId }}\" },\n        { \"type\": \"mrkdwn\", \"text\": \"*From:*\\n{{ $json.name }} ({{ $json.email }})\" },\n        { \"type\": \"mrkdwn\", \"text\": \"*Subject:*\\n{{ $json.subject }}\" }\n      ]\n    }\n  ]\n}",
+        "options": { "timeout": 10000 }
+      },
+      "id": "1ae70010-d082-4324-bb0f-66b7dbe337da",
+      "name": "Notify — Slack #feature-requests",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4,
+      "position": [960, 448]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $vars.SLACK_WEBHOOK_URL }}",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"text\": \":ticket: New Support Ticket — {{ $json.ticketId }}\",\n  \"blocks\": [\n    {\n      \"type\": \"header\",\n      \"text\": { \"type\": \"plain_text\", \"text\": \":ticket: Support Ticket — {{ $json.category }} / {{ $json.priority }}\" }\n    },\n    {\n      \"type\": \"section\",\n      \"fields\": [\n        { \"type\": \"mrkdwn\", \"text\": \"*Ticket ID:*\\n{{ $json.ticketId }}\" },\n        { \"type\": \"mrkdwn\", \"text\": \"*From:*\\n{{ $json.name }} ({{ $json.email }})\" },\n        { \"type\": \"mrkdwn\", \"text\": \"*Subject:*\\n{{ $json.subject }}\" }\n      ]\n    }\n  ]\n}",
+        "options": { "timeout": 10000 }
+      },
+      "id": "e61af5e3-bb19-47d6-be59-455e2d43efba",
+      "name": "Notify — Slack #general-support",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4,
+      "position": [960, 672]
+    },
+    {
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "value": "1kx9DtUT2F-4RqXm2cAjSUs-K_-NSDThOvK6p9Xqr3og",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "Ticket Log",
+          "mode": "name"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "ticketId": "={{ $json.ticketId }}",
+            "name": "={{ $json.name }}",
+            "email": "={{ $json.email }}",
+            "subject": "={{ $json.subject }}",
+            "message": "={{ $json.message }}",
+            "source": "={{ $json.source }}",
+            "category": "={{ $json.category }}",
+            "priority": "={{ $json.priority }}",
+            "reason": "={{ $json.reason }}",
+            "tags": "={{ $json.tags.join(', ') }}",
+            "createdAt": "={{ $json.createdAt }}",
+            "processingStatus": "={{ $json.processingStatus }}"
+          }
+        },
+        "options": {}
+      },
+      "id": "c9e9ef9c-0f0c-4895-9000-115b6bd42943",
+      "name": "Store in Google Sheets",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4,
+      "position": [704, 64]
+    },
+    {
+      "parameters": {},
+      "id": "9457c744-7d98-4815-b8f8-f1bc21fc0674",
+      "name": "Error Handler — Log Failure",
+      "type": "n8n-nodes-base.errorTrigger",
+      "typeVersion": 1,
+      "position": [-736, 448]
+    },
+    {
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "value": "1kx9DtUT2F-4RqXm2cAjSUs-K_-NSDThOvK6p9Xqr3og",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "Failures",
+          "mode": "name"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "timestamp": "={{ new Date().toISOString() }}",
+            "workflowName": "={{ $json.workflow.name }}",
+            "nodeName": "={{ $json.execution.lastNodeExecuted }}",
+            "errorMessage": "={{ $json.execution.error.message }}",
+            "executionId": "={{ $json.execution.id }}"
+          }
+        },
+        "options": {}
+      },
+      "id": "459f1923-eb37-46ff-8621-95d283275ab5",
+      "name": "Log Failure to Google Sheets",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4,
+      "position": [-496, 448]
+    },
+    {
+      "parameters": {
+        "content": "## 🎯 Support Inbox Triage — Main Workflow\n\n**HOW TO SEND A TICKET:**\n```\nPOST https://stosgp.app.n8n.cloud\n     /webhook/support-ticket\n```\n**Required JSON fields:**\n- `ticketId` — unique ID (e.g. TCK_001)\n- `name` — customer full name\n- `email` — valid email address\n- `subject` — ticket subject line\n- `message` — full message body\n- `source` — origin (website / email / app)\n\n**Responses:**\n- `200` — processed successfully\n- `200 duplicate_ignored` — ticketId already seen\n- `400` — validation failed",
+        "height": 380,
+        "width": 520,
+        "color": 4
+      },
+      "id": "57321413-6be7-4f65-9985-fc3510158a03",
+      "name": "Sticky Note — How To Use",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [-1000, -80]
+    },
+    {
+      "parameters": {
+        "content": "## ✅ Validation & Idempotency\nChecks:\n1. All 6 fields present & non-empty\n2. Email matches regex\n3. ticketId not already processed (static data)\n\n**Route 0** → 400 Error\n**Route 1** → Duplicate Ignored\n**Route 2** → New ticket ✓",
+        "height": 220,
+        "width": 380,
+        "color": 3
+      },
+      "id": "8d894c4a-5277-4675-b462-4d91ac8ea3e3",
+      "name": "Sticky Note — Validation",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [-736, -140]
+    },
+    {
+      "parameters": {
+        "content": "## 🧠 Classification\nKeyword scoring across subject + message:\n\n| Category | Example keywords |\n|---|---|\n| `billing` | invoice, refund, charge |\n| `bug` | error, crash, not working |\n| `feature_request` | suggest, add, improve |\n| `general` | (no strong match) |\n\n**Priority:** high / medium / low\nbased on severity keywords",
+        "height": 240,
+        "width": 380,
+        "color": 6
+      },
+      "id": "08b99664-b737-48b9-ae48-59d4f5f2a868",
+      "name": "Sticky Note — Classification",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [-240, 480]
+    },
+    {
+      "parameters": {
+        "content": "## 📋 Google Sheets Logging\nAppends each ticket to:\n**Sheet:** Ticket Log\n**Spreadsheet:** Support Inbox Triage — Log\n\nColumns: ticketId, name, email, subject, message, source, category, priority, reason, tags, createdAt, processingStatus",
+        "height": 200,
+        "width": 340,
+        "color": 3
+      },
+      "id": "7f74bc49-6080-4d84-b757-7fc0bf4c9af8",
+      "name": "Sticky Note — GSheets",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [560, -180]
+    },
+    {
+      "parameters": {
+        "content": "## 📣 Slack Routing\n**Output 0** → #urgent-support\n`billing/high` OR `bug/high`\n\n**Output 1** → #bug-reports\n`bug` medium or low\n\n**Output 2** → #feature-requests\n`feature_request` any priority\n\n**Output 3** → #general-support\n`general` or fallback",
+        "height": 220,
+        "width": 300,
+        "color": 5
+      },
+      "id": "c06a78d7-37fd-4484-ba88-73c1e5b76281",
+      "name": "Sticky Note — Routing",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [560, 480]
+    },
+    {
+      "parameters": {
+        "content": "## ⚠️ Error Handler\nTriggered if any node throws an error.\nLogs to **Failures** sheet:\ntimestamp, workflow, node name,\nerror message, execution ID.",
+        "height": 160,
+        "width": 300,
+        "color": 1
+      },
+      "id": "805a3230-ce9b-4a0f-b71b-8820b06fb50e",
+      "name": "Sticky Note — Errors",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [-960, 560]
+    }
+  ],
+  "connections": {
+    "Webhook — Intake": {
+      "main": [[{ "node": "Validate & Idempotency Check", "type": "main", "index": 0 }]]
+    },
+    "Validate & Idempotency Check": {
+      "main": [[{ "node": "Route — Error / Duplicate / New", "type": "main", "index": 0 }]]
+    },
+    "Route — Error / Duplicate / New": {
+      "main": [
+        [{ "node": "Respond — 400 Validation Error", "type": "main", "index": 0 }],
+        [{ "node": "Respond — Duplicate Ignored", "type": "main", "index": 0 }],
+        [{ "node": "Classify Ticket (TicketClassifierNode Logic)", "type": "main", "index": 0 }]
+      ]
+    },
+    "Classify Ticket (TicketClassifierNode Logic)": {
+      "main": [[{ "node": "Mark as Processed (Static Data)", "type": "main", "index": 0 }]]
+    },
+    "Mark as Processed (Static Data)": {
+      "main": [[
+        { "node": "Route — Notification Channel", "type": "main", "index": 0 },
+        { "node": "Store in Google Sheets", "type": "main", "index": 0 }
+      ]]
+    },
+    "Route — Notification Channel": {
+      "main": [
+        [{ "node": "Notify — Slack #urgent-support", "type": "main", "index": 0 }],
+        [{ "node": "Notify — Slack #bug-reports", "type": "main", "index": 0 }],
+        [{ "node": "Notify — Slack #feature-requests", "type": "main", "index": 0 }],
+        [{ "node": "Notify — Slack #general-support", "type": "main", "index": 0 }]
+      ]
+    },
+    "Notify — Slack #urgent-support": {
+      "main": [[{ "node": "Respond — 200 Processed", "type": "main", "index": 0 }]]
+    },
+    "Notify — Slack #bug-reports": {
+      "main": [[{ "node": "Respond — 200 Processed", "type": "main", "index": 0 }]]
+    },
+    "Notify — Slack #feature-requests": {
+      "main": [[{ "node": "Respond — 200 Processed", "type": "main", "index": 0 }]]
+    },
+    "Notify — Slack #general-support": {
+      "main": [[{ "node": "Respond — 200 Processed", "type": "main", "index": 0 }]]
+    },
+    "Error Handler — Log Failure": {
+      "main": [[{ "node": "Log Failure to Google Sheets", "type": "main", "index": 0 }]]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "meta": {
+    "instanceId": "stosgp.app.n8n.cloud",
+    "n8nVersion": "1.x"
+  }
+}

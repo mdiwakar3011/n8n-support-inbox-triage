@@ -1,0 +1,8 @@
+{
+  "ticketId": "TCK_1008",
+  "name": "Henry Wilson",
+  "email": "henry.wilson@example.com",
+  "subject": "How do I update my account details?",
+  "message": "Hello, I need to update my company name and contact number on my account profile. I looked in settings but could not find where to do this. Could you point me in the right direction or make the change for me? Thank you.",
+  "source": "chat"
+}

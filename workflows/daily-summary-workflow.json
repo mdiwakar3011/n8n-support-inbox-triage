@@ -1,0 +1,187 @@
+{
+  "name": "Support Inbox Triage — Daily Summary",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [{ "field": "cronExpression", "expression": "0 8 * * *" }]
+        }
+      },
+      "id": "8774eb18-aaae-4c2c-9580-c93d77edf4e8",
+      "name": "Schedule — Daily at 8 AM",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [0, 0]
+    },
+    {
+      "parameters": {
+        "operation": "getAll",
+        "documentId": {
+          "__rl": true,
+          "value": "1kx9DtUT2F-4RqXm2cAjSUs-K_-NSDThOvK6p9Xqr3og",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "Ticket Log",
+          "mode": "name"
+        }
+      },
+      "id": "6a3c2627-a0fa-48f0-9281-065b70bff99a",
+      "name": "Read Tickets from Google Sheets",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4,
+      "position": [240, 0]
+    },
+    {
+      "parameters": {
+        "jsCode": "// ─── Collect all ticket rows from Google Sheets ─────────────────────────────\nconst allItems = $input.all();\n\n// ─── Filter: last 24 hours only ──────────────────────────────────────────────\nconst cutoff = new Date(Date.now() - 24 * 60 * 60 * 1000);\nconst recent = allItems.filter(item => {\n  const created = item.json.createdAt;\n  if (!created) return false;\n  return new Date(created) >= cutoff;\n});\n\nconst total = recent.length;\n\nif (total === 0) {\n  return [{\n    json: {\n      reportDate: new Date().toISOString().split('T')[0],\n      totalTickets: 0,\n      message: 'No tickets in the last 24 hours.',\n      byCategory: {},\n      byPriority: {},\n      topKeywords: []\n    }\n  }];\n}\n\n// ─── Breakdown by category ────────────────────────────────────────────────────\nconst byCategory = {};\nrecent.forEach(item => {\n  const cat = item.json.category || 'unknown';\n  byCategory[cat] = (byCategory[cat] || 0) + 1;\n});\n\n// ─── Breakdown by priority ────────────────────────────────────────────────────\nconst byPriority = {};\nrecent.forEach(item => {\n  const pri = item.json.priority || 'unknown';\n  byPriority[pri] = (byPriority[pri] || 0) + 1;\n});\n\n// ─── Top 3 keywords from subject + message ───────────────────────────────────\nconst STOP_WORDS = new Set([\n  'i','a','an','the','and','or','but','in','on','at','to','for','of','with',\n  'my','is','it','this','that','was','be','have','do','not','me','we','you',\n  'your','our','can','am','are','has','had','from','by','as','if','so',\n  'get','just','dont','please','hi','hello','hey'\n]);\n\nconst wordCount = {};\nrecent.forEach(item => {\n  const text = `${item.json.subject || ''} ${item.json.message || ''}`.toLowerCase();\n  const words = text.replace(/[^a-z0-9\\s]/g, ' ').split(/\\s+/);\n  words.forEach(word => {\n    if (word.length >= 4 && !STOP_WORDS.has(word)) {\n      wordCount[word] = (wordCount[word] || 0) + 1;\n    }\n  });\n});\n\nconst topKeywords = Object.entries(wordCount)\n  .sort((a, b) => b[1] - a[1])\n  .slice(0, 3)\n  .map(([word, count]) => ({ word, count }));\n\n// ─── Format summary text for Slack ───────────────────────────────────────────\nconst reportDate = new Date().toISOString().split('T')[0];\nconst catBreakdown = Object.entries(byCategory)\n  .map(([cat, count]) => `  • ${cat}: ${count}`)\n  .join('\\n');\nconst priBreakdown = Object.entries(byPriority)\n  .map(([pri, count]) => `  • ${pri}: ${count}`)\n  .join('\\n');\nconst topWords = topKeywords.map(k => `  • \"${k.word}\" (${k.count}x)`).join('\\n');\n\nconst slackText = `*:bar_chart: Daily Support Summary — ${reportDate}*\\n\\n` +\n  `*Total tickets (last 24h):* ${total}\\n\\n` +\n  `*By Category:*\\n${catBreakdown}\\n\\n` +\n  `*By Priority:*\\n${priBreakdown}\\n\\n` +\n  `*Top 3 Keywords:*\\n${topWords}`;\n\nreturn [{\n  json: {\n    reportDate,\n    totalTickets: total,\n    byCategory,\n    byPriority,\n    topKeywords,\n    slackText\n  }\n}];\n"
+      },
+      "id": "7426f373-2633-481d-903f-33b40eff6515",
+      "name": "Generate Summary Report",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [480, 0]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $vars.SLACK_WEBHOOK_URL }}",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"text\": \"Daily Support Summary — {{ $json.reportDate }}\",\n  \"blocks\": [\n    {\n      \"type\": \"header\",\n      \"text\": { \"type\": \"plain_text\", \"text\": \":bar_chart: Daily Support Summary — {{ $json.reportDate }}\" }\n    },\n    {\n      \"type\": \"section\",\n      \"text\": { \"type\": \"mrkdwn\", \"text\": \"*Total tickets (last 24h):* {{ $json.totalTickets }}\" }\n    },\n    {\n      \"type\": \"section\",\n      \"fields\": [\n        {\n          \"type\": \"mrkdwn\",\n          \"text\": \"*By Category:*\\n{{ Object.entries($json.byCategory).map(([k,v]) => `• ${k}: ${v}`).join('\\\\n') }}\"\n        },\n        {\n          \"type\": \"mrkdwn\",\n          \"text\": \"*By Priority:*\\n{{ Object.entries($json.byPriority).map(([k,v]) => `• ${k}: ${v}`).join('\\\\n') }}\"\n        }\n      ]\n    },\n    {\n      \"type\": \"section\",\n      \"text\": {\n        \"type\": \"mrkdwn\",\n        \"text\": \"*Top 3 Keywords:*\\n{{ $json.topKeywords.map(k => `• \\\"${k.word}\\\" (${k.count}x)`).join('\\\\n') }}\"\n      }\n    }\n  ]\n}",
+        "options": { "timeout": 10000 }
+      },
+      "id": "2ad2bf93-f34c-44eb-bac8-2432a92ba471",
+      "name": "Send Daily Summary — Slack",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4,
+      "position": [720, 0]
+    },
+    {
+      "parameters": {},
+      "id": "cddeee20-b7de-4338-9650-4a8ffd1b7bf6",
+      "name": "Error Handler — Summary Failure",
+      "type": "n8n-nodes-base.errorTrigger",
+      "typeVersion": 1,
+      "position": [0, 208]
+    },
+    {
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "value": "1kx9DtUT2F-4RqXm2cAjSUs-K_-NSDThOvK6p9Xqr3og",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "Failures",
+          "mode": "name"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "timestamp": "={{ new Date().toISOString() }}",
+            "workflowName": "={{ $json.workflow.name }}",
+            "nodeName": "={{ $json.execution.lastNodeExecuted }}",
+            "errorMessage": "={{ $json.execution.error.message }}",
+            "executionId": "={{ $json.execution.id }}"
+          }
+        },
+        "options": {}
+      },
+      "id": "9132ffb9-e2bc-4d47-b123-f578500d8d73",
+      "name": "Log Summary Error to Sheets",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4,
+      "position": [240, 208]
+    },
+    {
+      "parameters": {
+        "content": "## 📊 Daily Summary Workflow\n**Runs automatically every day at 8 AM**\n\nReads all tickets from Google Sheets → filters last 24h → generates breakdown by category & priority → posts summary to Slack.\n\n**No manual action needed** — just check Slack each morning!",
+        "height": 200,
+        "width": 500,
+        "color": 4
+      },
+      "id": "173c587c-6c5b-4a0e-b8f8-d03e31b506c9",
+      "name": "Sticky Note — Overview",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [-320, -260]
+    },
+    {
+      "parameters": {
+        "content": "## ⏰ Trigger\nCron: `0 8 * * *`\nFires daily at 8:00 AM UTC.\n\nTo test manually: click **\"Execute workflow\"** button at the bottom of the canvas.",
+        "height": 160,
+        "width": 280,
+        "color": 6
+      },
+      "id": "8edc44ed-de5f-4b0d-a275-c2b837333261",
+      "name": "Sticky Note — Schedule",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [-80, -220]
+    },
+    {
+      "parameters": {
+        "content": "## 📋 Reads from\nSheet: **Ticket Log**\nSpreadsheet: **Support Inbox Triage — Log**\n\nReads ALL rows, then the Code node filters to last 24 hours.",
+        "height": 160,
+        "width": 280,
+        "color": 3
+      },
+      "id": "993f9a5b-de28-4f54-bbae-09d97671847b",
+      "name": "Sticky Note — Sheets Read",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [160, -220]
+    },
+    {
+      "parameters": {
+        "content": "## 📣 Slack Output\nPosts to the channel connected to `$vars.SLACK_WEBHOOK_URL`.\n\nIncludes:\n• Total tickets (last 24h)\n• Breakdown by category\n• Breakdown by priority\n• Top 3 keywords",
+        "height": 200,
+        "width": 280,
+        "color": 5
+      },
+      "id": "ee7e6e8b-8f73-42d2-bb57-a896abb5e93b",
+      "name": "Sticky Note — Slack",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [640, -240]
+    },
+    {
+      "parameters": {
+        "content": "## ⚠️ Error Handling\nIf any node fails, this path catches the error and logs it to the **Failures** sheet with timestamp, node name, and error message.",
+        "height": 140,
+        "width": 320,
+        "color": 1
+      },
+      "id": "60a1f5a7-d147-463e-91c2-65c80e276292",
+      "name": "Sticky Note — Error",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [-80, 340]
+    }
+  ],
+  "connections": {
+    "Schedule — Daily at 8 AM": {
+      "main": [[{ "node": "Read Tickets from Google Sheets", "type": "main", "index": 0 }]]
+    },
+    "Read Tickets from Google Sheets": {
+      "main": [[{ "node": "Generate Summary Report", "type": "main", "index": 0 }]]
+    },
+    "Generate Summary Report": {
+      "main": [[{ "node": "Send Daily Summary — Slack", "type": "main", "index": 0 }]]
+    },
+    "Error Handler — Summary Failure": {
+      "main": [[{ "node": "Log Summary Error to Sheets", "type": "main", "index": 0 }]]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "meta": {
+    "instanceId": "stosgp.app.n8n.cloud",
+    "n8nVersion": "1.x"
+  }
+}

@@ -1,0 +1,8 @@
+{
+  "ticketId": "TCK_1006",
+  "name": "Frank Osei",
+  "email": "frank.osei@example.com",
+  "subject": "Suggestion: dark mode and custom themes",
+  "message": "Just a suggestion - it would be great if you could enhance the UI with a dark mode option. I work late nights and the bright interface is hard on the eyes. You could also improve it by allowing custom color themes. This is not urgent, just a quality of life suggestion.",
+  "source": "email"
+}
